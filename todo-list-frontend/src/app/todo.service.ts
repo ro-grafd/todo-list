@@ -1,6 +1,7 @@
 import {Injectable} from '@angular/core';
-import {Observable, of, BehaviorSubject} from "rxjs";
-import {delay, map, tap, catchError} from "rxjs/operators";
+import {Observable, BehaviorSubject, throwError, of} from "rxjs";
+import {tap, catchError, map} from "rxjs/operators";
+import {HttpClient, HttpErrorResponse} from '@angular/common/http';
 
 export interface Todo {
   id: number;
@@ -14,21 +15,12 @@ export interface TodoState {
   errors: Map<number, string>;
 }
 
-let mockData: Todo[] = [
-  { id: 0, task: 'Implement loading - frontend only', priority: 1 },
-  { id: 1, task: 'Implement search - frontend only', priority: 2 },
-  { id: 2, task: 'Implement delete on click - frontend only', priority: 1 },
-  { id: 3, task: 'Replace mock service by integrating backend', priority: 3 },
-];
-
-function removeFromMockData(id: number) {
-  mockData = mockData.filter(todo => todo.id !== id);
-}
-
 @Injectable({
   providedIn: 'root'
 })
 export class TodoService {
+  private readonly apiUrl = '/api/todos'; // Proxied to https://localhost:8099/api/todos
+  
   private stateSubject = new BehaviorSubject<TodoState>({
     todos: [],
     loading: new Set<number>(),
@@ -41,17 +33,23 @@ export class TodoService {
   loading$ = this.state$.pipe(map(state => state.loading));
   errors$ = this.state$.pipe(map(state => state.errors));
 
-  constructor() {
+  constructor(private http: HttpClient) {
     // Initialize with data load
     this.loadInitialData();
   }
 
   private loadInitialData(): void {
-    of(undefined).pipe(
-      delay(2_000),
-      map(() => mockData)
-    ).subscribe(todos => {
-      this.updateState({ todos });
+    this.http.get<Todo[]>(this.apiUrl).pipe(
+      catchError(this.handleError.bind(this))
+    ).subscribe({
+      next: (todos) => {
+        this.updateState({ todos });
+      },
+      error: (error) => {
+        console.error('Failed to load initial data:', error);
+        // Fallback to empty array or show global error
+        this.updateState({ todos: [] });
+      }
     });
   }
 
@@ -63,11 +61,39 @@ export class TodoService {
     });
   }
 
+  private handleError(error: HttpErrorResponse): Observable<never> {
+    let errorMessage = 'An unknown error occurred';
+    
+    if (error.error instanceof ErrorEvent) {
+      // Client-side error
+      errorMessage = `Client Error: ${error.error.message}`;
+    } else {
+      // Server-side error
+      errorMessage = `Server Error: ${error.status} - ${error.message}`;
+      
+      // Specific error handling based on status codes
+      switch (error.status) {
+        case 404:
+          errorMessage = 'Todo not found';
+          break;
+        case 500:
+          errorMessage = 'Internal server error';
+          break;
+        case 0:
+          errorMessage = 'Backend server is not available';
+          break;
+      }
+    }
+    
+    console.error('HTTP Error:', errorMessage, error);
+    return throwError(() => errorMessage);
+  }
+
   getAll(): Observable<Todo[]> {
     return this.todos$;
   }
 
-  // Enhanced delete method with state management
+  // Enhanced delete method with HTTP API call
   deleteItem(id: number): void {
     const currentState = this.stateSubject.value;
     
@@ -84,13 +110,13 @@ export class TodoService {
       errors: newErrors
     });
 
-    // Perform the delete operation
-    this.remove(id).pipe(
+    // Make HTTP DELETE request
+    this.http.delete(`${this.apiUrl}/${id}`).pipe(
       tap(() => {
         // Success: remove from todos and loading
         const state = this.stateSubject.value;
-        const updatedTodos = state.todos.filter(todo => todo.id !== id);
-        const updatedLoading = new Set(state.loading);
+        const updatedTodos = state.todos?.filter(t => t.id !== id) ?? [];
+        const updatedLoading = new Set(state.loading ?? []);
         updatedLoading.delete(id);
         
         this.updateState({
@@ -100,20 +126,71 @@ export class TodoService {
       }),
       catchError((error) => {
         // Error: remove from loading, add error
+        console.error("🔥 BACKEND ERROR CAUGHT:", error);
         const state = this.stateSubject.value;
-        const updatedLoading = new Set(state.loading);
+        const updatedLoading = new Set(state.loading ?? []);
         updatedLoading.delete(id);
-        const updatedErrors = new Map(state.errors);
-        updatedErrors.set(id, 'Delete failed. Click to retry.');
+        const updatedErrors = new Map(state.errors ?? []);
+        
+        // Use the formatted error message
+        const errorMessage = 'Delete failed. Click to retry.';
+        updatedErrors.set(id, errorMessage);
         
         this.updateState({
           loading: updatedLoading,
           errors: updatedErrors
         });
         
-        return of(null); // Handle error gracefully
+        // Return a successful observable to prevent error propagation
+        return of(null);
       })
-    ).subscribe();
+    ).subscribe({
+      next: () => {
+        // Operation completed (either success or handled error)
+      },
+      error: (error) => {
+        // This should rarely execute now
+        console.error(`Unexpected error deleting todo ${id}:`, error);
+      }
+    });
+  }
+
+  // Add new todo (bonus functionality)
+  addTodo(task: string, priority: 1 | 2 | 3 = 2): Observable<Todo> {
+    const newTodo = { task, priority };
+    
+    return this.http.post<Todo>(this.apiUrl, newTodo).pipe(
+      tap((todo) => {
+        // Add to local state
+        const currentState = this.stateSubject.value;
+        this.updateState({
+          todos: [...currentState.todos, todo]
+        });
+      }),
+      catchError(this.handleError.bind(this))
+    );
+  }
+
+  // Update existing todo (bonus functionality)
+  updateTodo(id: number, updates: Partial<Omit<Todo, 'id'>>): Observable<Todo> {
+    return this.http.patch<Todo>(`${this.apiUrl}/${id}`, updates).pipe(
+      tap((updatedTodo) => {
+        // Update in local state
+        const currentState = this.stateSubject.value;
+        const updatedTodos = currentState.todos.map(todo => 
+          todo.id === id ? updatedTodo : todo
+        );
+        this.updateState({
+          todos: updatedTodos
+        });
+      }),
+      catchError(this.handleError.bind(this))
+    );
+  }
+
+  // Refresh data from server
+  refresh(): void {
+    this.loadInitialData();
   }
 
   // Check if item is being deleted
@@ -130,17 +207,8 @@ export class TodoService {
     );
   }
 
+  // Legacy method for compatibility (remove after testing)
   remove(id: number): Observable<void> {
-    return new Observable<void>(observer => {
-      setTimeout(() => {
-        if (Math.random() < .8) {
-          removeFromMockData(id);
-          observer.next();
-        } else {
-          observer.error('Failed');
-        }
-        observer.complete();
-      }, 2_000)
-    })
+    return this.http.delete<void>(`${this.apiUrl}/${id}`);
   }
 }
