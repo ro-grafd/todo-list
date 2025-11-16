@@ -126,7 +126,7 @@ export class TodoService {
       }),
       catchError((error) => {
         // Error: remove from loading, add error
-        console.error("🔥 BACKEND ERROR CAUGHT:", error);
+        console.error("BACKEND ERROR CAUGHT:", error);
         const state = this.stateSubject.value;
         const updatedLoading = new Set(state.loading ?? []);
         updatedLoading.delete(id);

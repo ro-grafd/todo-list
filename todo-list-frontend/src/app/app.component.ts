@@ -16,13 +16,13 @@ import {map, debounceTime, distinctUntilChanged} from 'rxjs/operators';
       
       <!-- Error message when backend is not available -->
       <div *ngIf="hasConnectionError" class="error-message">
-        ⚠️ Cannot connect to backend server. Please make sure the backend is running on port 8099.
+         Cannot connect to backend server. Please make sure the backend is running on port 8099.
         <button (click)="retry()" class="retry-button">Retry</button>
       </div>
       
       <!-- No todos message -->
       <div *ngIf="(filteredTodos$ | async)?.length === 0 && !isLoading && !hasConnectionError" class="no-todos">
-        📝 No todos found. Add some tasks to get started!
+         No todos found. Add some tasks to get started!
       </div>
       
       <app-todo-item *ngFor="let todo of filteredTodos$ | async" [item]="todo"></app-todo-item>

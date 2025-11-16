@@ -75,7 +75,7 @@ public class TodoController {
         logger.info("Attempting to delete todo with id: {}", id);
         
         // Simulate random failures (30% chance to fail)
-        if (Math.random() < 0.3) {
+        if (Math.random() < 0.5) {
             logger.warn("Simulated random failure for todo deletion with id: {}", id);
             return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
         }
